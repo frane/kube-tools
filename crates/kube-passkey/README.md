@@ -37,20 +37,19 @@ value : 0000000000012345
 ## How it routes (why the phone stays online)
 The WireGuard config sets `AllowedIPs = 10.13.13.1/32` and `DNS = 10.13.13.1`.
 So only DNS and traffic to the netstack go through the tunnel. The built-in DNS
-answers the target hosts with `10.13.13.1` (everything else is dropped for now —
-see below), so the app's Firestore connection lands on the netstack while the
-rest of the phone uses its normal connection.
+answers the target hosts with `10.13.13.1` (everything else is dropped — see
+below), so the app's Firestore connection lands on the netstack while the rest
+of the phone uses its normal connection.
 
-## Status (honest)
-- Compiles and boots (keys, WireGuard config/QR, CA, listeners verified). The
-  WireGuard handshake, smoltcp netstack, DNS responder and TLS-MITM are wired but
-  **not yet run end-to-end against a phone** — that is the live test above, and it
-  will likely need a round or two of fixes (smoltcp/boringtun runtime quirks).
-- The DNS responder currently only answers the target hosts; non-target queries
-  are dropped. If the app needs other names resolved during login while the
-  tunnel is up, add a forwarder (to e.g. 1.1.1.1). Easy to add once we see it.
-- Brands: on a real device every brand works (the genuine app passes App Check;
-  we only read its own response). Only `firestore.googleapis.com` etc. are MITM'd.
+## Status
+- Recovers the passkey end-to-end: run against a real phone, it terminates the
+  app's Firestore TLS and prints the live `blekey` hit.
+- The DNS responder only answers the target hosts; non-target queries are
+  dropped. If the app needs other names resolved during login while the tunnel
+  is up, add a forwarder (e.g. `1.1.1.1`).
+- Brands: every brand works on a real device — the genuine app passes App Check
+  and we only read its own response. Only `firestore.googleapis.com` etc. are
+  MITM'd.
 
 ## Notes
 - `blekey` may be a colon-blob (`114:117:...`) = passkey XOR the module's BLE
