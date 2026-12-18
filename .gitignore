@@ -1,0 +1,11 @@
+/target
+# runtime artifacts — contain tokens / keys, never commit
+kube-passkey-ca.pem
+kube-passkey-ca.key
+kube-passkey-srv.key
+kube-passkey-cli.key
+kube-passkey-wg.conf
+kube-passkey-token.json
+kube-passkey-dump-*.bin
+# kube-sim capture logs
+kube-sim-*.log

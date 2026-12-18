@@ -1,0 +1,15 @@
+[package]
+name = "kube-sim"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "KUBE gate BLE simulator (software GATT peripheral) for instrumenting the vendor app and testing kubegate/ha-kube without hardware. macOS/Linux."
+
+[dependencies]
+kube-proto = { path = "../kube-proto" }
+ble-peripheral-rust = "0.2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+uuid = "1"
+log = "0.4"
+env_logger = "0.11"

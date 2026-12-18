@@ -1,0 +1,15 @@
+[package]
+name = "kube-passkey"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rustls = { version = "0.23", features = ["ring"] }
+rcgen = "0.13"
+webpki-roots = "0.26"
+boringtun = "0.6"
+smoltcp = { version = "0.12", default-features = false, features = ["std","medium-ip","proto-ipv4","socket-tcp","socket-udp"] }
+rand = "0.8"
+base64 = "0.22"
+qrcode = "0.14"
+flate2 = "1"
