@@ -38,6 +38,11 @@ struct Sim {
     /// Preconfigured passkey (module already paired) or learned via enrollment.
     passkey: Option<String>,
     master: Option<[u8; 16]>,
+    /// Already-provisioned (SET) module — used to capture a take-over.
+    provisioned: bool,
+    /// Set after a master re-write on a SET module: models the firmware dropping
+    /// passkeyset back to UNSET so the app proceeds to write the new passkey.
+    reenroll: bool,
     nonce: [u8; 16],
     authed: bool,
     cmd_buf: Vec<u8>, // reassembles f1110022 command chunks (decrypted)
@@ -62,6 +67,7 @@ fn char_name(id: &Uuid) -> &'static str {
     else if m(kp::CHAR_TOKEN) { "TOKEN f1170005" }
     else if m(kp::CHAR_SEC) { "SEC f1170006" }
     else if m(kp::CHAR_MASTERKEY) { "MASTERKEY f1170007" }
+    else if s.starts_with("f1170008") { "EXTRA f1170008" }
     else { "unknown" }
 }
 
@@ -78,6 +84,7 @@ async fn main() {
     let mut ble_name = "KUBESIM00000001".to_string();   // clearly-fake default; pass --name for brand tests
     let mut passkey: Option<String> = None;
     let mut adv = "both".to_string(); // none|control|config|both — which service UUIDs to advertise
+    let mut provisioned = false;        // --provisioned: imitate a SET module (capture a take-over)
     let args: Vec<String> = std::env::args().collect();
     let mut i = 1;
     while i < args.len() {
@@ -86,11 +93,13 @@ async fn main() {
             "--passkey" => { passkey = args.get(i + 1).cloned(); i += 2; }
             "--name" => { ble_name = args.get(i + 1).cloned().unwrap_or(ble_name); i += 2; }
             "--adv" => { adv = args.get(i + 1).cloned().unwrap_or(adv); i += 2; }
+            "--provisioned" => { provisioned = true; i += 1; }
             _ => { i += 1; }
         }
     }
 
-    let mode = if passkey.is_some() { "PRE-PROVISIONED (tests handshake/control)" }
+    let provisioned = provisioned || passkey.is_some();
+    let mode = if provisioned { "PROVISIONED/SET (capture a take-over)" }
                else { "UNSET (tests enrollment/provisioning)" };
     log::info!("kube-sim starting — serial={serial} name=\"{ble_name}\" mode={mode}");
 
@@ -99,7 +108,10 @@ async fn main() {
         model: "KUBEWF".to_string(),
         ble_name,
         passkey,
-        master: None,
+        // SET module reports masterset=SET; a placeholder is enough for the state byte.
+        master: if provisioned { Some(*b"PROVISIONEDMSTR0") } else { None },
+        provisioned,
+        reenroll: false,
         nonce: kp::random_nonce(),
         authed: false,
         cmd_buf: Vec::new(),
@@ -153,6 +165,9 @@ async fn run(sim: Arc<Mutex<Sim>>, adv: String) -> Result<(), Box<dyn std::error
             c(kp::CHAR_TOKEN, write(), perm_w()),
             c(kp::CHAR_SEC, read(), perm_r()),
             c(kp::CHAR_MASTERKEY, readwrite(), perm_rw()),
+            // KUBELU-only extra characteristic; present so the Easy app finds it
+            // and any write is captured verbatim.
+            c("f1170008-0190-4567-8fab-4d4158a4eeaf", write(), perm_w()),
         ],
     };
     peripheral.add_service(&control).await?;
@@ -234,8 +249,10 @@ async fn read_value(id: &Uuid, sim: &Arc<Mutex<Sim>>) -> Vec<u8> {
         // native app: read f1170007, value[0]==0 => masterset UNSET, else SET
         vec![ if s.master.is_some() { 1 } else { 0 } ]
     } else if is(kp::CHAR_PASSKEY) {
-        // native app: read f1170004, value[0]==0 => passkeyset UNSET, else SET
-        vec![ if s.passkey.is_some() { 1 } else { 0 } ]
+        // native app: read f1170004, value[0]==0 => passkeyset UNSET, else SET.
+        // After a master re-write on a SET module we model the firmware dropping
+        // passkeyset to UNSET, so the app proceeds to set a new passkey.
+        vec![ if s.reenroll { 0 } else if s.provisioned || s.passkey.is_some() { 1 } else { 0 } ]
     } else if is(kp::CHAR_STATUS) {
         vec![0x00] // idle, per RE notes
     } else {
@@ -250,7 +267,12 @@ async fn write_value(id: &Uuid, value: &[u8], sim: &Arc<Mutex<Sim>>) -> Option<V
 
     if is(kp::CHAR_MASTERKEY) {
         s.master = Some(kp::to16_bytes(value));
-        log::info!("   enrollment: master key stored (plain, {} bytes)", value.len());
+        if s.provisioned {
+            s.reenroll = true;
+            log::info!("   take-over: master re-write on a SET module ({} bytes) — modelling passkeyset -> UNSET", value.len());
+        } else {
+            log::info!("   enrollment: master key stored (plain, {} bytes)", value.len());
+        }
         None
     } else if is(kp::CHAR_PASSKEY) {
         // UNSET module: passkey_write = XOR(passkey, enckey0(master, serial)).
@@ -265,6 +287,7 @@ async fn write_value(id: &Uuid, value: &[u8], sim: &Arc<Mutex<Sim>>) -> Option<V
             }
             None => log::warn!("   PASSKEY written before MASTERKEY — cannot decode"),
         }
+        s.reenroll = false;
         None
     } else if is(kp::CHAR_TOKEN) {
         match s.passkey.clone() {
